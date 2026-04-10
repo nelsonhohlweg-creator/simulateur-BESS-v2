@@ -498,9 +498,45 @@ footer strong{color:var(--wg-green-d)}
 
           <div class="sec">Paramètres techniques</div>
           <div class="g3">
-            <div class="f"><label>Puissance crête</label><div class="ir"><input type="number" id="pv-kwc" value="100" min="1" max="10000" step="1"/><div class="iu">kWc</div></div></div>
+            <div class="f"><label>Puissance crête</label><div class="ir"><input type="number" id="pv-kwc" value="100" min="1" max="10000" step="1" oninput="updateInverterCalc()"/><div class="iu">kWc</div></div></div>
             <div class="f"><label>Ratio de performance (PR)</label><div class="ir"><input type="number" id="pv-pr" value="0.82" min="0.5" max="1.0" step="0.01"/><div class="iu">—</div></div></div>
             <div class="f"><label>Inclinaison des panneaux</label><div class="ir"><input type="number" id="pv-tilt" value="35" min="0" max="90" step="5"/><div class="iu">degrés</div></div></div>
+          </div>
+
+          <div class="sec">⚡ Dimensionnement onduleurs</div>
+          <div class="g3">
+            <div class="f">
+              <label>Ratio onduleur DC/AC <span class="h">(ILR — typique 1.0–1.3)</span></label>
+              <div class="ir"><input type="number" id="pv-ilr" value="1.15" min="0.7" max="2.0" step="0.01" oninput="updateInverterCalc()"/><div class="iu">—</div></div>
+            </div>
+            <div class="f">
+              <label>Facteur de puissance onduleur <span class="h">(cos φ, typique 1.0)</span></label>
+              <div class="ir"><input type="number" id="pv-pf" value="1.0" min="0.8" max="1.0" step="0.01" oninput="updateInverterCalc()"/><div class="iu">cos φ</div></div>
+            </div>
+            <div class="f">
+              <label>Nombre d'onduleurs <span class="h">(0 = auto)</span></label>
+              <div class="ir"><input type="number" id="pv-inv-count" value="0" min="0" max="100" step="1" oninput="updateInverterCalc()"/><div class="iu">unités</div></div>
+            </div>
+          </div>
+
+          <!-- Inverter sizing result box -->
+          <div id="pv-inverter-box" style="margin-top:10px;background:var(--wg-green-l);border:1.5px solid var(--wg-green-m);border-radius:var(--rads);padding:10px 14px">
+            <div style="font-size:.7rem;font-weight:700;color:var(--wg-gray-d);margin-bottom:8px;font-family:'Montserrat',sans-serif">📐 Dimensionnement onduleurs (calcul temps réel)</div>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px" id="inv-calc-grid">
+              <div style="text-align:center;background:#fff;border-radius:7px;padding:7px 6px;border:1px solid var(--wg-green-m)">
+                <div style="font-size:.58rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--wg-gray);font-family:'Montserrat',sans-serif">Puissance AC totale</div>
+                <div style="font-size:1.1rem;font-weight:700;color:var(--wg-gray-d);font-family:'DM Mono',monospace" id="inv-ac-total">— kVA</div>
+              </div>
+              <div style="text-align:center;background:#fff;border-radius:7px;padding:7px 6px;border:1px solid var(--wg-green-m)">
+                <div style="font-size:.58rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--wg-gray);font-family:'Montserrat',sans-serif">Puissance / onduleur</div>
+                <div style="font-size:1.1rem;font-weight:700;color:var(--wg-gray-d);font-family:'DM Mono',monospace" id="inv-ac-per-unit">— kVA</div>
+              </div>
+              <div style="text-align:center;background:#fff;border-radius:7px;padding:7px 6px;border:1px solid var(--wg-green-m)">
+                <div style="font-size:.58rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--wg-gray);font-family:'Montserrat',sans-serif">Nombre onduleurs (auto)</div>
+                <div style="font-size:1.1rem;font-weight:700;color:var(--wg-gray-d);font-family:'DM Mono',monospace" id="inv-count-auto">—</div>
+              </div>
+            </div>
+            <div id="inv-recommendation" style="margin-top:8px;font-size:.7rem;color:var(--wg-gray-d);line-height:1.5"></div>
           </div>
           <div class="sec">Orientation (azimut)</div>
           <div class="orient-grid" id="orient-grid"></div>
@@ -1152,12 +1188,23 @@ function generatePV(){
       S.pvSlots=slots;
       const totalPV=slots.reduce((a,b)=>a+b.pv,0)*0.25/1000;
       const peakPV=Math.max(...slots.map(s=>s.pv));
+      // Inverter sizing from simulation
+      const ilrSim=parseFloat(el('pv-ilr').value)||1.15;
+      const pfSim=parseFloat(el('pv-pf').value)||1.0;
+      const invCountUserSim=parseInt(el('pv-inv-count').value)||0;
+      const acTotalKwSim=kWc/ilrSim;
+      const acTotalKvaSim=acTotalKwSim/pfSim;
+      const clippedSim=slots.filter(s=>s.pv>acTotalKwSim).reduce((a,s)=>a+(s.pv-acTotalKwSim)*0.25/1000,0);
+      const clippedPctSim=totalPV>0?clippedSim/totalPV*100:0;
       el('stats-pv').innerHTML=`
         <div class="chip orange"><div class="chip-l">Production totale</div><div class="chip-v">${fmt(totalPV,1)} MWh/an</div></div>
-        <div class="chip orange"><div class="chip-l">Puissance max.</div><div class="chip-v">${fmt(peakPV,1)} kW</div></div>
+        <div class="chip orange"><div class="chip-l">Puissance DC max.</div><div class="chip-v">${fmt(peakPV,1)} kWc</div></div>
+        <div class="chip orange"><div class="chip-l">Puissance AC onduleurs</div><div class="chip-v">${fmt(acTotalKvaSim,1)} kVA</div></div>
+        <div class="chip orange"><div class="chip-l">Clipping estimé</div><div class="chip-v">${fmt(clippedPctSim,1)} %</div></div>
         <div class="chip orange"><div class="chip-l">Production spécifique</div><div class="chip-v">${fmt(totalPV*1000/kWc,0)} kWh/kWc</div></div>
         <div class="chip orange"><div class="chip-l">Ville</div><div class="chip-v">${S.selectedCity}</div></div>
       `;
+      updateInverterCalcWithPeak(peakPV, acTotalKvaSim, invCountUserSim, clippedPctSim);
       el('pv-annual-prod-badge').textContent=`→ ${fmt(totalPV,1)} MWh/an simulés`;
       el('fill-pv').style.width='100%';
       el('lbl-pv').textContent=`✓ ${fmt(slots.length)} quarts d'heure générés`;
@@ -1221,6 +1268,76 @@ function generateSolarProfile(year,kWc,pr,tiltDeg,orientDeg,city){
 }
 
 function isLeap(y){return(y%4===0&&y%100!==0)||y%400===0;}
+
+// ═══════════════════════ INVERTER SIZING ═══════════════════════
+function updateInverterCalc(){
+  const kWc=parseFloat(el('pv-kwc').value)||100;
+  const ilr=parseFloat(el('pv-ilr').value)||1.15;
+  const pf=parseFloat(el('pv-pf').value)||1.0;
+  const invCountUser=parseInt(el('pv-inv-count').value)||0;
+  const acTotalKw=kWc/ilr;
+  const acTotalKva=acTotalKw/pf;
+  updateInverterCalcWithPeak(null, acTotalKva, invCountUser, null);
+}
+
+function updateInverterCalcWithPeak(peakPV, acTotalKva, invCountUser, clippedPct){
+  const kWc=parseFloat(el('pv-kwc').value)||100;
+  const ilr=parseFloat(el('pv-ilr').value)||1.15;
+
+  // Standard inverter sizes (kVA) for auto recommendation
+  const stdSizes=[3,5,8,10,15,17,20,25,30,40,50,60,75,100,110,125,150,200,250,315,500];
+  const acTotalKw=kWc/ilr;
+
+  // Number of inverters: if user set >0, use that; else pick auto
+  let nInv, kvaPerInv;
+  if(invCountUser>0){
+    nInv=invCountUser;
+    kvaPerInv=acTotalKva/nInv;
+  } else {
+    // Heuristic: 1 inverter per ~100 kWc for string inverters; 1 central above 250 kWc
+    if(kWc<=30) nInv=1;
+    else if(kWc<=100) nInv=Math.ceil(kWc/30);
+    else if(kWc<=500) nInv=Math.ceil(kWc/100);
+    else nInv=Math.ceil(kWc/250);
+    kvaPerInv=acTotalKva/nInv;
+  }
+
+  // Nearest standard size
+  const nearStd=stdSizes.reduce((a,b)=>Math.abs(b-kvaPerInv)<Math.abs(a-kvaPerInv)?b:a);
+  const totalStd=nearStd*nInv;
+
+  // Update display
+  el('inv-ac-total').textContent=fmt(acTotalKva,1)+' kVA';
+  el('inv-ac-per-unit').textContent=fmt(kvaPerInv,1)+' kVA';
+  el('inv-count-auto').textContent=nInv+(invCountUser>0?' (manuel)':' auto');
+
+  // Clipping color
+  let clippingMsg='';
+  if(clippedPct!==null){
+    const color=clippedPct<2?'var(--green)':clippedPct<5?'var(--orange)':'var(--red)';
+    const status=clippedPct<2?'✅ Négligeable':clippedPct<5?'⚠️ Acceptable':clippedPct<10?'⚠️ Élevé — envisager ILR ≤1.05':'❌ Très élevé — réduire l\'ILR';
+    clippingMsg=`<span style="color:${color};font-weight:700">${status}</span> · Énergie perdue par écrêtage : <strong>${fmt(clippedPct,1)}%</strong><br/>`;
+  }
+
+  // ILR guidance
+  let ilrNote='';
+  if(ilr<1.0) ilrNote='⚠️ ILR < 1.0 : sous-dimensionnement DC — production perdue en été.';
+  else if(ilr<=1.1) ilrNote='✅ ILR conservateur — faible clipping, adapté aux toitures N/NE ou sites ombragés.';
+  else if(ilr<=1.2) ilrNote='✅ ILR optimal pour Belgique (plein sud, inclinaison 30–40°).';
+  else if(ilr<=1.35) ilrNote='⚠️ ILR élevé — acceptable si orientation SE/SO ou forte couverture nuageuse.';
+  else ilrNote='❌ ILR très élevé (>1.35) — risque de clipping important, non recommandé.';
+
+  // Belgian grid connection note
+  let gridNote='';
+  if(acTotalKva>250) gridNote='<br/>📋 Belgique : raccordement HTA requis au-delà de 250 kVA (contacter Fluvius/Elia).';
+  else if(acTotalKva>25) gridNote='<br/>📋 Belgique : onduleurs triphasés requis au-delà de 25 kVA par point de raccordement.';
+
+  el('inv-recommendation').innerHTML=`
+    ${clippingMsg}
+    <strong>Modèle recommandé :</strong> ${nInv} × <strong>${fmt(nearStd,0)} kVA</strong> = ${fmt(totalStd,0)} kVA installés · ${ilrNote}${gridNote}
+    <br/><span style="color:var(--g400);font-size:.65rem">Dimensionnement selon EN 50549-1 / C10-11 Belgique · Vérifier avec bureau d'études</span>
+  `;
+}
 
 let pvPreviewChart=null;
 function renderPVPreview(slots){
@@ -2121,7 +2238,7 @@ function generateSlotsFromMonthly(monthlyKwh, year) {
 }
 
 // Init
-updateCapex();updateBadge();
+updateCapex();updateBadge();updateInverterCalc();
 </script>
 </body>
 </html>
